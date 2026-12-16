@@ -317,10 +317,7 @@ class Store:
 
     def _load_details(self, indexed: IndexedFace) -> None:
         db, face, fid = self._db, indexed.face, indexed.id
-        face.coverage = [
-            (r["first"], r["last"])
-            for r in db.execute("SELECT first, last FROM coverage WHERE face_id = ? ORDER BY first", (fid,))
-        ]
+        face.coverage = self.coverage(fid)
         face.scripts = [
             ScriptCoverage(r["script"], r["count"], r["ratio"], bool(r["supported"]))
             for r in db.execute(
@@ -340,6 +337,38 @@ class Store:
             NamedInstance(r["name"], r["postscript_name"], json.loads(r["coordinates"]))
             for r in db.execute("SELECT * FROM instances WHERE face_id = ? ORDER BY position", (fid,))
         ]
+
+    def coverage(self, face_id: int) -> list[tuple[int, int]]:
+        return [
+            (r["first"], r["last"])
+            for r in self._db.execute(
+                "SELECT first, last FROM coverage WHERE face_id = ? ORDER BY first", (face_id,)
+            )
+        ]
+
+    def supported_scripts_by_face(self) -> dict[int, list[str]]:
+        """Supported scripts of every face, most characters first."""
+        result: dict[int, list[str]] = {}
+        for r in self._db.execute(
+            "SELECT face_id, script FROM scripts WHERE supported ORDER BY face_id, count DESC, script"
+        ):
+            result.setdefault(r["face_id"], []).append(r["script"])
+        return result
+
+    def file_hashes(self) -> dict[str, str]:
+        return {r["path"]: r["sha256"] for r in self._db.execute("SELECT path, sha256 FROM files")}
+
+    def files_sharing_content(self) -> list[tuple[str, list[str]]]:
+        """``(sha256, paths)`` for content stored at more than one path."""
+        rows = self._db.execute(
+            "SELECT sha256, path FROM files WHERE sha256 IN"
+            " (SELECT sha256 FROM files GROUP BY sha256 HAVING COUNT(*) > 1)"
+            " ORDER BY sha256, path"
+        )
+        groups: dict[str, list[str]] = {}
+        for r in rows:
+            groups.setdefault(r["sha256"], []).append(r["path"])
+        return list(groups.items())
 
     def stats(self) -> dict[str, object]:
         """Counts that summarise the index."""

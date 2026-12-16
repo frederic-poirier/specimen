@@ -19,6 +19,7 @@ from .display import (
     weight_range_label,
     width_label,
 )
+from .families import find_duplicates, summarize_families
 from .indexer import IndexReport, index_directory, quiet_font_warnings
 from .query import (
     FaceQuery,
@@ -87,6 +88,19 @@ def build_parser() -> argparse.ArgumentParser:
                    help="extra characters to embed so they can be typed on the page")
     p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="parallel subsetters")
     p.set_defaults(handler=cmd_page)
+
+    p = sub.add_parser("families", help="one line per family")
+    p.add_argument("--name", "--family", dest="name", metavar="TEXT",
+                   help="family, full or PostScript name contains TEXT")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(handler=cmd_families)
+
+    p = sub.add_parser(
+        "duplicates",
+        help="files indexed twice, clashing PostScript names, redundant static faces",
+    )
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(handler=cmd_duplicates)
 
     p = sub.add_parser("stats", help="summary of the index")
     p.add_argument("--errors", action="store_true", help="also list files that failed to load")
@@ -305,6 +319,81 @@ def cmd_page(store: Store, args: argparse.Namespace) -> int:
           f"{human_size(len(html.encode()))}")
     for face in failed:
         print(f"  could not embed {face.full_name}: {face.error}", file=sys.stderr)
+    return 0
+
+
+def cmd_families(store: Store, args: argparse.Namespace) -> int:
+    summaries = summarize_families(store, args.name)
+    if args.json:
+        _print_json([
+            {
+                "family": s.name,
+                "faces": s.faces,
+                "files": s.files,
+                "weights": s.weights,
+                "weight_range": list(s.weight_range) if s.weight_range else None,
+                "upright": s.upright,
+                "italic": s.italic,
+                "variable_faces": s.variable_faces,
+                "formats": s.formats,
+                "scripts": s.scripts,
+            }
+            for s in summaries
+        ])
+        return 0
+    if not summaries:
+        print("no families indexed" if not args.name else "no matching families")
+        return 0 if not args.name else 1
+    rows = []
+    for s in summaries:
+        low, high = s.weight_span
+        weights = weight_range_label(low, high)
+        slopes = "+".join(label for label, on in (("upright", s.upright), ("italic", s.italic)) if on)
+        kind = ("variable" if s.variable_faces == s.faces
+                else "static" if not s.variable_faces else "mixed")
+        scripts = " ".join(s.scripts[:6]) + (" …" if len(s.scripts) > 6 else "")
+        rows.append((s.name, s.faces, weights, slopes, kind, ",".join(s.formats), scripts))
+    print(table(("FAMILY", "FACES", "WEIGHTS", "SLOPE", "KIND", "FORMAT", "SCRIPTS"), rows))
+    return 0
+
+
+def cmd_duplicates(store: Store, args: argparse.Namespace) -> int:
+    report = find_duplicates(store)
+    if args.json:
+        _print_json({
+            "same_files": [{"sha256": d.sha256, "paths": d.paths} for d in report.same_files],
+            "same_postscript_names": [
+                {"postscript_name": d.postscript_name,
+                 "faces": [{"id": f.id, "path": f.path, "version": f.face.version} for f in d.faces]}
+                for d in report.same_names
+            ],
+            "covered_by_variable": [
+                {"static": {"id": c.static.id, "path": c.static.path, "full_name": c.static.face.full_name},
+                 "variable": {"id": c.variable.id, "path": c.variable.path}}
+                for c in report.covered
+            ],
+        })
+        return 0
+    if report.empty:
+        print("no duplicates")
+        return 0
+    if report.same_files:
+        print(f"Same file at several paths ({len(report.same_files)}):")
+        for d in report.same_files:
+            print(f"  {d.sha256[:12]}")
+            for path in d.paths:
+                print(f"    {path}")
+    if report.same_names:
+        print(f"\nOne PostScript name, different files ({len(report.same_names)}):")
+        for d in report.same_names:
+            print(f"  {d.postscript_name}")
+            for f in d.faces:
+                print(f"    {f.face.version or '?':32} {f.path}")
+    if report.covered:
+        print(f"\nStatic faces a variable face can replace ({len(report.covered)}):")
+        for c in report.covered:
+            print(f"  {c.static.face.full_name:36} {c.static.path}")
+            print(f"  {'':36} -> {c.variable.path}")
     return 0
 
 

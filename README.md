@@ -70,6 +70,24 @@ font whose `wght` axis runs from 100 to 900, `--width condensed` one whose
 axis. Weights and widths take numbers, names (`light`, `semibold`,
 `condensed`) or ranges (`300-500`, `condensed-normal`).
 
+## Families and duplicates
+
+```
+$ specimen families --name inter
+FAMILY         FACES  WEIGHTS     SLOPE           KIND    FORMAT   SCRIPTS
+Inter          20     Thin-Black  upright+italic  mixed   otf,ttf  Latn Grek Cyrl
+Inter Display  18     Thin-Black  upright+italic  static  otf      Latn Grek Cyrl
+```
+
+`specimen duplicates` reports three things worth cleaning up:
+
+- the same file stored at several paths;
+- one PostScript name carried by different files, usually two versions of a
+  font installed side by side (applications then pick one at random);
+- static faces that a variable face of the same family can produce: same
+  slope, weight inside its `wght` axis, and every character of the static
+  face present in the variable one (private-use characters aside).
+
 ## Specimen page
 
 `specimen page` writes one HTML file that shows the matching faces, grouped
@@ -124,6 +142,7 @@ src/specimen/
   store.py      SQLite schema and queries
   indexer.py    plan (compare disk and index) then apply
   display.py    labels and tables for the terminal
+  families.py   family summaries and duplicate detection
   page/         specimen page: samples, subsetting, HTML rendering
   cli.py        argparse commands
 ```
