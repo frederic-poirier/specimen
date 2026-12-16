@@ -11,8 +11,25 @@ from pathlib import Path
 
 from . import __version__
 from .coverage import format_ranges
-from .display import human_size, script_label, table, weight_label, width_label
+from .display import (
+    human_size,
+    script_label,
+    table,
+    weight_label,
+    weight_range_label,
+    width_label,
+)
 from .indexer import IndexReport, index_directory, quiet_font_warnings
+from .query import (
+    FaceQuery,
+    QueryError,
+    parse_codepoint,
+    parse_script,
+    parse_tag,
+    parse_weight,
+    parse_width,
+    text_codepoints,
+)
 from .store import IndexedFace, Store
 
 
@@ -41,8 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-q", "--quiet", action="store_true", help="print nothing but errors")
     p.set_defaults(handler=cmd_index)
 
-    p = sub.add_parser("list", help="list indexed faces")
-    p.add_argument("--family", help="only families whose name contains this text")
+    p = sub.add_parser(
+        "list",
+        aliases=["search"],
+        help="list or search indexed faces",
+        description="List indexed faces. Every option narrows the list; all must match.",
+    )
+    _add_filters(p)
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(handler=cmd_list)
 
@@ -57,6 +79,71 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_stats)
 
     return parser
+
+
+def _add_filters(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("filters")
+    g.add_argument("--name", "--family", dest="name", metavar="TEXT",
+                   help="family, full or PostScript name contains TEXT")
+    g.add_argument("--script", action="append", default=[], type=_arg(parse_script),
+                   metavar="SCRIPT", help="supports a script: code (Cyrl) or name (Cyrillic)")
+    g.add_argument("--text", metavar="TEXT", help="has a glyph for every character of TEXT")
+    g.add_argument("--char", action="append", default=[], type=_arg(parse_codepoint),
+                   metavar="CHAR", help="has this character: U+20AC, 20AC or €")
+    g.add_argument("--weight", type=_arg(parse_weight), metavar="W",
+                   help="weight or range: 700, bold, 300-500 (variable fonts match their range)")
+    g.add_argument("--width", type=_arg(parse_width), metavar="W",
+                   help="width class 1-9 or name, optionally a range: condensed-normal")
+    slope = g.add_mutually_exclusive_group()
+    slope.add_argument("--italic", dest="italic", action="store_const", const=True,
+                       help="italic or oblique (or a variable font that can slant)")
+    slope.add_argument("--upright", dest="italic", action="store_const", const=False)
+    g.add_argument("--mono", dest="monospace", action="store_const", const=True,
+                   help="monospaced")
+    g.add_argument("--proportional", dest="monospace", action="store_const", const=False)
+    kind = g.add_mutually_exclusive_group()
+    kind.add_argument("--variable", dest="variable", action="store_const", const=True)
+    kind.add_argument("--static", dest="variable", action="store_const", const=False)
+    g.add_argument("--color", dest="color", action="store_const", const=True,
+                   help="has color glyphs (COLR, SVG, CBDT or sbix)")
+    g.add_argument("--axis", action="append", default=[], type=_arg(parse_tag), metavar="TAG",
+                   help="has a variation axis: wght, opsz, GRAD...")
+    g.add_argument("--feature", action="append", default=[], type=_arg(parse_tag), metavar="TAG",
+                   help="has an OpenType feature: smcp, ss01, tnum...")
+    g.add_argument("--limit", type=int, metavar="N", help="at most N results")
+
+
+def _arg(parse):
+    """Wrap a query parser so argparse reports its errors as usage errors."""
+
+    def convert(text: str):
+        try:
+            return parse(text)
+        except QueryError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+
+    convert.__name__ = parse.__name__.removeprefix("parse_")
+    return convert
+
+
+def query_from_args(args: argparse.Namespace) -> FaceQuery:
+    codepoints = set(args.char)
+    if args.text:
+        codepoints |= text_codepoints(args.text)
+    return FaceQuery(
+        name=args.name,
+        scripts=args.script,
+        codepoints=codepoints,
+        weight=args.weight,
+        width=args.width,
+        italic=args.italic,
+        monospace=args.monospace,
+        variable=args.variable,
+        color=args.color,
+        axes=args.axis,
+        features=args.feature,
+        limit=args.limit,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -94,19 +181,20 @@ def cmd_index(store: Store, args: argparse.Namespace) -> int:
 
 
 def cmd_list(store: Store, args: argparse.Namespace) -> int:
-    faces = store.faces(family=args.family)
+    query = query_from_args(args)
+    faces = store.search(query)
     if args.json:
         _print_json([_face_summary(f) for f in faces])
         return 0
     if not faces:
-        print("no faces indexed" if not args.family else "no matching faces")
-        return 0
+        print("no faces indexed" if query.is_empty() else "no matching faces")
+        return 1 if not query.is_empty() else 0
     rows = [
         (
             f.id,
             f.face.family,
             f.face.subfamily,
-            weight_label(f.face.weight),
+            weight_range_label(*f.weight_range) if f.weight_range else weight_label(f.face.weight),
             _flags(f),
             f.face.glyph_count,
         )
@@ -141,7 +229,8 @@ def cmd_show(store: Store, args: argparse.Namespace) -> int:
         ("PostScript", face.postscript_name),
         ("Version", face.version),
         ("Vendor", face.vendor),
-        ("Weight", weight_label(face.weight)),
+        ("Weight", weight_label(face.weight)
+         + (f", axis {weight_range_label(*indexed.weight_range)}" if indexed.weight_range else "")),
         ("Width", width_label(face.width)),
         ("Flags", _flags(indexed) or "-"),
         ("Color", " ".join(face.color_formats)),
@@ -240,6 +329,7 @@ def _face_summary(indexed: IndexedFace) -> dict[str, object]:
         "italic": face.italic,
         "monospace": face.monospace,
         "variable": indexed.is_variable,
+        "weight_range": list(indexed.weight_range) if indexed.weight_range else None,
         "glyph_count": face.glyph_count,
         "codepoint_count": face.codepoint_count,
         "color_formats": face.color_formats,
