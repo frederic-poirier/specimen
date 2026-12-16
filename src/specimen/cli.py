@@ -63,8 +63,13 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     quiet_font_warnings()
     db_path = args.db or default_db_path()
-    with Store(db_path) as store:
-        return args.handler(store, args)
+    try:
+        with Store(db_path) as store:
+            return args.handler(store, args)
+    except BrokenPipeError:
+        # Output piped into `head` and the like: stop quietly.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
 
 
 # -- commands ----------------------------------------------------------------
@@ -124,6 +129,7 @@ def cmd_show(store: Store, args: argparse.Namespace) -> int:
             scripts=[asdict(s) for s in face.scripts],
             axes=[asdict(a) for a in face.axes],
             instances=[asdict(i) for i in face.instances],
+            features=face.features,
         )
         _print_json(data)
         return 0
@@ -138,6 +144,7 @@ def cmd_show(store: Store, args: argparse.Namespace) -> int:
         ("Weight", weight_label(face.weight)),
         ("Width", width_label(face.width)),
         ("Flags", _flags(indexed) or "-"),
+        ("Color", " ".join(face.color_formats)),
         ("Glyphs", face.glyph_count),
         ("Code points", face.codepoint_count),
         ("File", indexed.path + (f" #{face.face_index}" if face.face_index else "")),
@@ -147,18 +154,25 @@ def cmd_show(store: Store, args: argparse.Namespace) -> int:
         if value not in (None, ""):
             print(f"{label + ':':13} {value}")
 
-    if face.scripts:
+    supported = [s for s in face.scripts if s.supported]
+    partial = [s for s in face.scripts if not s.supported]
+    if supported:
         print("\nScripts:")
-        for s in face.scripts[:12]:
-            print(f"  {script_label(s.script):32} {s.count:6}  {s.ratio:6.1%}")
-        if len(face.scripts) > 12:
-            print(f"  ... and {len(face.scripts) - 12} more")
+        for s in supported:
+            print(f"  {script_label(s.script):32} {s.count:6} characters")
+    if partial:
+        names = ", ".join(f"{s.script} ({s.count})" for s in partial[:12])
+        more = f" and {len(partial) - 12} more" if len(partial) > 12 else ""
+        print(f"Partly covered: {names}{more}")
     if face.axes:
         print("\nAxes:")
+        width = max(len(a.name) for a in face.axes)
         for a in face.axes:
-            print(f"  {a.tag}  {a.name:20} {a.minimum:g} .. {a.default:g} .. {a.maximum:g}")
+            print(f"  {a.tag}  {a.name:{width}}  {a.minimum:g} .. {a.default:g} .. {a.maximum:g}")
     if face.instances:
         print(f"\nNamed instances: {', '.join(i.name for i in face.instances)}")
+    if face.features:
+        print(f"\nFeatures: {' '.join(face.features)}")
     if face.coverage:
         ranges = format_ranges(face.coverage)
         print(f"\nCoverage: {ranges if len(ranges) < 400 else ranges[:400] + ' ...'}")
@@ -175,11 +189,11 @@ def cmd_stats(store: Store, args: argparse.Namespace) -> int:
     print(f"{stats['files']} files ({human_size(stats['bytes'])}), "
           f"{stats['faces']} faces in {stats['families']} families")
     print(f"variable: {stats['variable_faces']}  monospace: {stats['monospace_faces']}  "
-          f"italic: {stats['italic_faces']}")
+          f"italic: {stats['italic_faces']}  color: {stats['color_faces']}")
     if stats["formats"]:
         print("formats: " + ", ".join(f"{k} {v}" for k, v in stats["formats"].items()))
     if stats["top_scripts"]:
-        print("scripts (faces covering at least half):")
+        print("faces per supported script:")
         for code, count in stats["top_scripts"].items():
             print(f"  {script_label(code):32} {count}")
     if stats["files_with_errors"]:
@@ -203,6 +217,8 @@ def _flags(indexed: IndexedFace) -> str:
         flags.append("mono")
     if indexed.is_variable:
         flags.append("variable")
+    if face.color_formats:
+        flags.append("color")
     return ",".join(flags)
 
 
@@ -226,6 +242,7 @@ def _face_summary(indexed: IndexedFace) -> dict[str, object]:
         "variable": indexed.is_variable,
         "glyph_count": face.glyph_count,
         "codepoint_count": face.codepoint_count,
+        "color_formats": face.color_formats,
     }
 
 
