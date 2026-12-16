@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .models import Axis, FontFace, FontFile, FontFormat, NamedInstance, ScriptCoverage
+from .query import FaceQuery, where_clause
 
 SCHEMA_VERSION = 1
 
@@ -124,6 +125,7 @@ class IndexedFace:
     format: FontFormat | None
     face: FontFace
     is_variable: bool
+    weight_range: tuple[float, float] | None = None  # the wght axis, if any
 
 
 class Store:
@@ -274,18 +276,25 @@ class Store:
     # -- reading ---------------------------------------------------------
 
     def faces(self, family: str | None = None) -> list[IndexedFace]:
-        """All faces, sorted by family then weight, width and slope.
+        """All faces, or those whose family, full or PostScript name contains ``family``."""
+        return self.search(FaceQuery(name=family))
 
-        ``family`` filters on a case-insensitive substring. The returned
-        faces carry their summary fields only; use :meth:`face` for coverage,
-        scripts and variation data.
+    def search(self, query: FaceQuery) -> list[IndexedFace]:
+        """Faces matching every criterion of ``query``.
+
+        Sorted by family, then width, weight and slope. The returned faces
+        carry their summary fields only; use :meth:`face` for coverage,
+        scripts, features and variation data.
         """
-        sql = _FACE_SELECT
-        params: list[object] = []
-        if family:
-            sql += " WHERE faces.family LIKE ? ESCAPE '\\'"
-            params.append(f"%{_escape_like(family)}%")
-        sql += " ORDER BY faces.family COLLATE NOCASE, faces.width, faces.weight, faces.italic, files.path, faces.face_index"
+        condition, params = where_clause(query)
+        sql = (
+            f"{_FACE_SELECT} WHERE {condition}"
+            " ORDER BY faces.family COLLATE NOCASE, faces.width, faces.weight,"
+            " faces.italic, files.path, faces.face_index"
+        )
+        if query.limit:
+            sql += " LIMIT ?"
+            params.append(query.limit)
         return [_row_to_indexed(row) for row in self._db.execute(sql, params)]
 
     def face(self, face_id: int) -> IndexedFace | None:
@@ -371,8 +380,11 @@ class Store:
 
 
 _FACE_SELECT = """
-SELECT faces.*, files.path AS path, files.format AS format
-FROM faces JOIN files ON files.id = faces.file_id
+SELECT faces.*, files.path AS path, files.format AS format,
+       wght.minimum AS wght_min, wght.maximum AS wght_max
+FROM faces
+JOIN files ON files.id = faces.file_id
+LEFT JOIN axes AS wght ON wght.face_id = faces.id AND wght.tag = 'wght'
 """
 
 
@@ -400,11 +412,8 @@ def _row_to_indexed(row: sqlite3.Row) -> IndexedFace:
         format=fmt,
         face=face,
         is_variable=bool(row["is_variable"]),
+        weight_range=(row["wght_min"], row["wght_max"]) if row["wght_min"] is not None else None,
     )
-
-
-def _escape_like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _now() -> str:
