@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "specimen"
+version = "0.1.0"
+description = "Index local font files into a searchable SQLite catalogue."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fonttools>=4.40",
+    "brotli>=1.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+specimen = "specimen.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "system: tests that read the fonts installed on this machine",
+]
