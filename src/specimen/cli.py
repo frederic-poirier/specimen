@@ -73,6 +73,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(handler=cmd_show)
 
+    p = sub.add_parser(
+        "page",
+        help="write an HTML specimen page",
+        description="Write one self-contained HTML page showing the matching faces. "
+        "Each face is embedded as a WOFF2 subset of the characters the page uses.",
+    )
+    _add_filters(p)
+    p.add_argument("-o", "--output", type=Path, default=Path("specimen.html"),
+                   help="file to write (default: specimen.html)")
+    p.add_argument("--title", default="Specimen", help="page title")
+    p.add_argument("--sample", default="", metavar="TEXT",
+                   help="extra characters to embed so they can be typed on the page")
+    p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="parallel subsetters")
+    p.set_defaults(handler=cmd_page)
+
     p = sub.add_parser("stats", help="summary of the index")
     p.add_argument("--errors", action="store_true", help="also list files that failed to load")
     p.add_argument("--json", action="store_true", help="machine-readable output")
@@ -265,6 +280,31 @@ def cmd_show(store: Store, args: argparse.Namespace) -> int:
     if face.coverage:
         ranges = format_ranges(face.coverage)
         print(f"\nCoverage: {ranges if len(ranges) < 400 else ranges[:400] + ' ...'}")
+    return 0
+
+
+def cmd_page(store: Store, args: argparse.Namespace) -> int:
+    from .page import gather, render  # fontTools.subset is slow to import
+
+    query = query_from_args(args)
+    progress = None
+    if sys.stderr.isatty():
+        def progress(done: int, total: int) -> None:
+            print(f"\r\033[K[{done}/{total}] embedding fonts", end="", file=sys.stderr, flush=True)
+
+    page = gather(store, query, title=args.title, text=args.sample, jobs=args.jobs, progress=progress)
+    if progress:
+        print(file=sys.stderr)
+    if not page.families:
+        print("no matching faces", file=sys.stderr)
+        return 1
+    html = render(page)
+    args.output.write_text(html, encoding="utf-8")
+    failed = [face for family in page.families for face in family.faces if face.error]
+    print(f"{args.output}: {len(page.families)} families, {page.face_count} faces, "
+          f"{human_size(len(html.encode()))}")
+    for face in failed:
+        print(f"  could not embed {face.full_name}: {face.error}", file=sys.stderr)
     return 0
 
 
