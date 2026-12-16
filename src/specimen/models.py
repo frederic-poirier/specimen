@@ -45,12 +45,15 @@ class ScriptCoverage:
     """How much of a Unicode script a face covers.
 
     ``ratio`` is ``count`` divided by the number of characters Unicode assigns
-    to the script, so 1.0 means every assigned character has a glyph.
+    to the script, so 1.0 means every assigned character has a glyph. Few
+    fonts come close for large scripts, so ``supported`` says whether the face
+    covers the script's basic letters (see :mod:`specimen.coverage`).
     """
 
     script: str  # ISO 15924 code, e.g. "Latn"
     count: int
     ratio: float
+    supported: bool = False
 
 
 @dataclass
@@ -74,6 +77,8 @@ class FontFace:
     monospace: bool
     glyph_count: int
     codepoint_count: int
+    color_formats: list[str] = field(default_factory=list)
+    features: list[str] = field(default_factory=list)
     coverage: list[tuple[int, int]] = field(default_factory=list)
     scripts: list[ScriptCoverage] = field(default_factory=list)
     axes: list[Axis] = field(default_factory=list)
