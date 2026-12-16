@@ -57,3 +57,23 @@ def test_db_from_environment(monkeypatch, capsys, tmp_path, font_dir):
     monkeypatch.setenv("SPECIMEN_DB", str(tmp_path / "env.db"))
     run(capsys, "index", "-q", str(font_dir))
     assert (tmp_path / "env.db").exists()
+
+
+def test_search_filters(capsys, db, font_dir):
+    run(capsys, "--db", db, "index", "-q", str(font_dir))
+    status, out, _ = run(capsys, "--db", db, "search", "--mono", "--json")
+    assert status == 0
+    assert [r["family"] for r in json.loads(out)] == ["Test Mono"]
+
+    status, out, _ = run(capsys, "--db", db, "search", "--weight", "bold", "--italic")
+    assert status == 0 and "Bold Italic" in out
+
+    status, out, _ = run(capsys, "--db", db, "search", "--script", "Cyrillic")
+    assert status == 1 and "no matching faces" in out
+
+
+def test_search_rejects_bad_values(capsys, db):
+    with pytest.raises(SystemExit) as exc:
+        main(["--db", db, "search", "--weight", "heavyish"])
+    assert exc.value.code == 2
+    assert "not a weight" in capsys.readouterr().err
