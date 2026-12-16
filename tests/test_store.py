@@ -17,6 +17,8 @@ def test_round_trip_keeps_details(store, tmp_path):
         tmp_path,
         axes=[("wght", 100, 400, 900, "Weight")],
         instances=[("Bold", {"wght": 700})],
+        color=True,
+        features="languagesystem DFLT dflt; feature liga { sub uni0066 uni0069 by uni0041; } liga;",
     )
     with store.transaction():
         store.save_file(record)
@@ -30,6 +32,8 @@ def test_round_trip_keeps_details(store, tmp_path):
     assert full.face.scripts == original.scripts
     assert full.face.axes == original.axes
     assert full.face.instances == original.instances
+    assert full.face.features == ["liga"]
+    assert full.face.color_formats == summary.face.color_formats == ["COLRv0"]
     assert full.format is FontFormat.TRUETYPE
 
 

@@ -26,12 +26,16 @@ def build_font(
     axes: list[tuple[str, float, float, float, str]] | None = None,
     instances: list[tuple[str, dict[str, float]]] | None = None,
     fixed_pitch_flag: bool = False,
+    features: str | None = None,
+    color: bool = False,
 ) -> TTFont:
     """Return an in-memory font.
 
     ``advance`` fixes every glyph's width (a monospaced font); otherwise
     widths vary with the code point. ``axes`` takes ``(tag, min, default,
-    max, name)`` tuples and makes the font variable.
+    max, name)`` tuples and makes the font variable. ``features`` is
+    OpenType feature syntax compiled into GSUB/GPOS; ``color`` adds a
+    one-layer COLRv0 table.
     """
     codepoints = sorted(set(codepoints))
     glyph_order = [".notdef"] + [f"uni{cp:04X}" for cp in codepoints]
@@ -85,6 +89,12 @@ def build_font(
             "version": "Version 1.000",
         }
     )
+    if features:
+        fb.addOpenTypeFeatures(features)
+    if color:
+        first = glyph_order[1]
+        fb.setupCPAL([[(1.0, 0.0, 0.0, 1.0)]])
+        fb.setupCOLR({first: [(first, 0)]}, version=0)
     if axes:
         fb.setupFvar(
             axes,

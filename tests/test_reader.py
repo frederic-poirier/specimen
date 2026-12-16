@@ -96,3 +96,33 @@ def test_unknown_format(tmp_path):
     path.write_bytes(b"not a font at all")
     with pytest.raises(UnsupportedFont):
         read_faces(path)
+
+
+def test_color_and_features(tmp_path):
+    fea = """
+    languagesystem DFLT dflt;
+    feature smcp { sub uni0061 by uni0041; } smcp;
+    feature kern { pos uni0041 uni0056 -80; } kern;
+    """
+    path = write_font(tmp_path / "c.ttf", build_font(color=True, features=fea))
+    _, face = read_one(path)
+    assert face.color_formats == ["COLRv0"]
+    assert face.features == ["kern", "smcp"]
+
+
+def test_plain_font_has_no_color_or_features(tmp_path):
+    _, face = read_one(write_font(tmp_path / "p.ttf", build_font()))
+    assert face.color_formats == []
+    assert face.features == []
+
+
+def test_empty_file(tmp_path):
+    path = tmp_path / "empty.otf"
+    path.touch()
+    with pytest.raises(UnsupportedFont, match="empty"):
+        read_faces(path)
+
+
+def test_format_follows_content_not_extension(tmp_path):
+    path = write_font(tmp_path / "really-woff2.ttf", build_font(), flavor="woff2")
+    assert read_one(path)[0] is FontFormat.WOFF2
