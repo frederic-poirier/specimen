@@ -48,6 +48,7 @@ CREATE TABLE faces (
     glyph_count      INTEGER NOT NULL,
     codepoint_count  INTEGER NOT NULL,
     is_variable      INTEGER NOT NULL,
+    color_formats    TEXT NOT NULL,  -- space-separated, e.g. "COLRv1 SVG"
     UNIQUE (file_id, face_index)
 );
 CREATE INDEX faces_family ON faces(family COLLATE NOCASE);
@@ -67,9 +68,18 @@ CREATE TABLE scripts (
     script   TEXT NOT NULL,
     count    INTEGER NOT NULL,
     ratio    REAL NOT NULL,
+    supported INTEGER NOT NULL,
     PRIMARY KEY (face_id, script)
 );
-CREATE INDEX scripts_script ON scripts(script, ratio);
+CREATE INDEX scripts_script ON scripts(script, supported);
+
+-- OpenType layout features (GSUB and GPOS).
+CREATE TABLE features (
+    face_id  INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+    tag      TEXT NOT NULL,
+    PRIMARY KEY (face_id, tag)
+);
+CREATE INDEX features_tag ON features(tag);
 
 CREATE TABLE axes (
     face_id  INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
@@ -210,8 +220,8 @@ class Store:
         cur = db.execute(
             "INSERT INTO faces (file_id, face_index, family, subfamily, full_name,"
             " postscript_name, version, vendor, weight, width, italic, monospace,"
-            " glyph_count, codepoint_count, is_variable)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " glyph_count, codepoint_count, is_variable, color_formats)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 file_id,
                 face.face_index,
@@ -228,6 +238,7 @@ class Store:
                 face.glyph_count,
                 face.codepoint_count,
                 int(face.is_variable),
+                " ".join(face.color_formats),
             ),
         )
         face_id = cur.lastrowid
@@ -236,8 +247,12 @@ class Store:
             ((face_id, first, last) for first, last in face.coverage),
         )
         db.executemany(
-            "INSERT INTO scripts (face_id, script, count, ratio) VALUES (?, ?, ?, ?)",
-            ((face_id, s.script, s.count, s.ratio) for s in face.scripts),
+            "INSERT INTO scripts (face_id, script, count, ratio, supported) VALUES (?, ?, ?, ?, ?)",
+            ((face_id, s.script, s.count, s.ratio, int(s.supported)) for s in face.scripts),
+        )
+        db.executemany(
+            "INSERT INTO features (face_id, tag) VALUES (?, ?)",
+            ((face_id, tag) for tag in face.features),
         )
         db.executemany(
             "INSERT INTO axes (face_id, position, tag, name, minimum, def, maximum)"
@@ -298,12 +313,15 @@ class Store:
             for r in db.execute("SELECT first, last FROM coverage WHERE face_id = ? ORDER BY first", (fid,))
         ]
         face.scripts = [
-            ScriptCoverage(r["script"], r["count"], r["ratio"])
+            ScriptCoverage(r["script"], r["count"], r["ratio"], bool(r["supported"]))
             for r in db.execute(
-                "SELECT script, count, ratio FROM scripts WHERE face_id = ?"
-                " ORDER BY ratio DESC, count DESC, script",
+                "SELECT script, count, ratio, supported FROM scripts WHERE face_id = ?"
+                " ORDER BY supported DESC, count DESC, script",
                 (fid,),
             )
+        ]
+        face.features = [
+            r["tag"] for r in db.execute("SELECT tag FROM features WHERE face_id = ? ORDER BY tag", (fid,))
         ]
         face.axes = [
             Axis(r["tag"], r["name"], r["minimum"], r["def"], r["maximum"])
@@ -330,6 +348,7 @@ class Store:
             "variable_faces": scalar("SELECT COUNT(*) FROM faces WHERE is_variable"),
             "monospace_faces": scalar("SELECT COUNT(*) FROM faces WHERE monospace"),
             "italic_faces": scalar("SELECT COUNT(*) FROM faces WHERE italic"),
+            "color_faces": scalar("SELECT COUNT(*) FROM faces WHERE color_formats != ''"),
             "formats": dict(
                 db.execute(
                     "SELECT COALESCE(format, 'unknown'), COUNT(*) FROM files GROUP BY 1 ORDER BY 2 DESC"
@@ -337,7 +356,7 @@ class Store:
             ),
             "top_scripts": dict(
                 db.execute(
-                    "SELECT script, COUNT(*) FROM scripts WHERE ratio >= 0.5"
+                    "SELECT script, COUNT(*) FROM scripts WHERE supported"
                     " GROUP BY script ORDER BY 2 DESC, script LIMIT 10"
                 ).fetchall()
             ),
@@ -372,6 +391,7 @@ def _row_to_indexed(row: sqlite3.Row) -> IndexedFace:
         monospace=bool(row["monospace"]),
         glyph_count=row["glyph_count"],
         codepoint_count=row["codepoint_count"],
+        color_formats=row["color_formats"].split(),
     )
     fmt = FontFormat(row["format"]) if row["format"] else None
     return IndexedFace(

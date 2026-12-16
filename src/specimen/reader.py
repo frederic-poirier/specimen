@@ -46,7 +46,8 @@ def read_faces(path: Path) -> tuple[FontFormat, list[FontFace]]:
     """
     fmt = sniff_file(path)
     if fmt is None:
-        raise UnsupportedFont("not a recognised font file")
+        empty = path.stat().st_size == 0
+        raise UnsupportedFont("empty file" if empty else "not a recognised font file")
 
     if fmt is FontFormat.COLLECTION:
         collection = TTCollection(path, lazy=True)
@@ -88,6 +89,8 @@ def face_from_ttfont(font: TTFont, face_index: int = 0) -> FontFace:
         monospace=_is_monospace(font, os2, cmap),
         glyph_count=font["maxp"].numGlyphs,
         codepoint_count=len(cmap),
+        color_formats=_color_formats(font),
+        features=_feature_tags(font),
         coverage=to_ranges(cmap),
         scripts=script_coverage(cmap),
         axes=axes,
@@ -149,6 +152,29 @@ def _is_monospace(font: TTFont, os2, cmap: dict[int, str]) -> bool:
         return False
     widths = {metrics[g][0] for g in glyphs if g in metrics and metrics[g][0] > 0}
     return len(widths) == 1
+
+
+def _color_formats(font: TTFont) -> list[str]:
+    """Color glyph technologies present, e.g. ``["COLRv1", "SVG"]``."""
+    formats = []
+    if "COLR" in font:
+        formats.append(f"COLRv{font['COLR'].version}")
+    for tag, label in (("SVG ", "SVG"), ("CBDT", "CBDT"), ("sbix", "sbix")):
+        if tag in font:
+            formats.append(label)
+    return formats
+
+
+def _feature_tags(font: TTFont) -> list[str]:
+    """OpenType layout feature tags (``liga``, ``smcp``, ``ss01``...) from GSUB and GPOS."""
+    tags: set[str] = set()
+    for table_tag in ("GSUB", "GPOS"):
+        if table_tag not in font:
+            continue
+        table = font[table_tag].table
+        if table.FeatureList is not None:
+            tags.update(rec.FeatureTag for rec in table.FeatureList.FeatureRecord)
+    return sorted(tags)
 
 
 def _variations(font: TTFont, names: _Names) -> tuple[list[Axis], list[NamedInstance]]:
