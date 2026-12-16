@@ -10,6 +10,33 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
+# Standard names of the OS/2 usWeightClass and usWidthClass values.
+WEIGHT_NAMES = {
+    100: "Thin",
+    200: "ExtraLight",
+    300: "Light",
+    400: "Regular",
+    500: "Medium",
+    600: "SemiBold",
+    700: "Bold",
+    800: "ExtraBold",
+    900: "Black",
+    950: "ExtraBlack",
+}
+
+WIDTH_NAMES = {
+    1: "UltraCondensed",
+    2: "ExtraCondensed",
+    3: "Condensed",
+    4: "SemiCondensed",
+    5: "Normal",
+    6: "SemiExpanded",
+    7: "Expanded",
+    8: "ExtraExpanded",
+    9: "UltraExpanded",
+}
+
+
 class FontFormat(str, Enum):
     """Container format, detected from the file's magic bytes."""
 

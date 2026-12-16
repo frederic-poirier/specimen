@@ -6,37 +6,20 @@ from collections.abc import Sequence
 
 from fontTools.unicodedata import script_name
 
-WEIGHT_NAMES = {
-    100: "Thin",
-    200: "ExtraLight",
-    300: "Light",
-    400: "Regular",
-    500: "Medium",
-    600: "SemiBold",
-    700: "Bold",
-    800: "ExtraBold",
-    900: "Black",
-    950: "ExtraBlack",
-}
-
-WIDTH_NAMES = {
-    1: "UltraCondensed",
-    2: "ExtraCondensed",
-    3: "Condensed",
-    4: "SemiCondensed",
-    5: "Normal",
-    6: "SemiExpanded",
-    7: "Expanded",
-    8: "ExtraExpanded",
-    9: "UltraExpanded",
-}
-
+from .models import WEIGHT_NAMES, WIDTH_NAMES
 
 def weight_label(weight: int) -> str:
     """Nearest standard weight name, e.g. 380 -> 'Regular (380)'."""
     nearest = min(WEIGHT_NAMES, key=lambda w: abs(w - weight))
     name = WEIGHT_NAMES[nearest]
     return name if nearest == weight else f"{name} ({weight})"
+
+
+def weight_range_label(low: float, high: float) -> str:
+    """'Thin-Black' for a variable weight axis running 100-900."""
+    if low == high:
+        return weight_label(round(low))
+    return f"{weight_label(round(low)).split(' ')[0]}-{weight_label(round(high)).split(' ')[0]}"
 
 
 def width_label(width: int) -> str:
