@@ -50,6 +50,26 @@ Axes:
   EHLT  Edge Highlight   0 .. 12 .. 24
 ```
 
+## Search
+
+`specimen search` (an alias of `list`) narrows the list; every option must
+match:
+
+```sh
+specimen search --script Devanagari --weight bold
+specimen search --text "Ŀl·l ẞ" --mono          # can set this text
+specimen search --char U+20B9 --char U+20BD     # has ₹ and ₽
+specimen search --axis opsz --italic            # optical sizes, italic
+specimen search --feature smcp --feature onum   # small caps and oldstyle figures
+specimen search --color --json
+```
+
+Variable fonts match on their whole design space: `--weight 700` finds a
+font whose `wght` axis runs from 100 to 900, `--width condensed` one whose
+`wdth` axis reaches 75 %, and `--italic` one with an `ital` or negative `slnt`
+axis. Weights and widths take numbers, names (`light`, `semibold`,
+`condensed`) or ranges (`300-500`, `condensed-normal`).
+
 The index lives at `$SPECIMEN_DB`, or `~/.local/share/specimen/index.db`
 (following `$XDG_DATA_HOME`). Pass `--db PATH` to use another file.
 
@@ -79,6 +99,7 @@ src/specimen/
   formats.py    format detection from magic bytes
   reader.py     fontTools -> FontFace (the only module touching font tables)
   coverage.py   code point ranges, script statistics and support rules
+  query.py      search criteria, parsing of their values, SQL conditions
   scanner.py    directory walk and file fingerprints
   store.py      SQLite schema and queries
   indexer.py    plan (compare disk and index) then apply
