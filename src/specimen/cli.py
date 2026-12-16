@@ -20,11 +20,20 @@ from .display import (
     width_label,
 )
 from .families import find_duplicates, summarize_families
+from .languages import (
+    Language,
+    all_languages,
+    coverage_set,
+    missing_characters,
+    search_languages,
+    supported_languages,
+)
 from .indexer import IndexReport, index_directory, quiet_font_warnings
 from .query import (
     FaceQuery,
     QueryError,
     parse_codepoint,
+    parse_language,
     parse_script,
     parse_tag,
     parse_weight,
@@ -71,8 +80,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("show", help="everything known about one face")
     p.add_argument("face", help="face id (from `list`) or PostScript name")
+    p.add_argument("--lang", action="append", default=[], type=_arg(parse_language),
+                   metavar="LANG", help="say whether the face can set LANG, and what it lacks")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(handler=cmd_show)
+
+    p = sub.add_parser(
+        "languages",
+        help="languages the index can set, or one face can",
+        description="Without FACE: every language with the number of indexed faces that "
+        "can set it. With FACE: the languages that face can set. A face can set a "
+        "language when it has every letter of the language's alphabet (CLDR exemplars).",
+    )
+    p.add_argument("face", nargs="?", help="face id (from `list`) or PostScript name")
+    p.add_argument("--script", type=_arg(parse_script), metavar="SCRIPT",
+                   help="only languages written in SCRIPT")
+    p.add_argument("--search", metavar="TEXT", help="only languages whose name contains TEXT")
+    p.add_argument("--all", action="store_true",
+                   help="also list languages no indexed face can set")
+    p.add_argument("--limit", type=int, metavar="N", help="at most N languages")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(handler=cmd_languages)
 
     p = sub.add_parser(
         "page",
@@ -116,6 +144,8 @@ def _add_filters(p: argparse.ArgumentParser) -> None:
                    help="family, full or PostScript name contains TEXT")
     g.add_argument("--script", action="append", default=[], type=_arg(parse_script),
                    metavar="SCRIPT", help="supports a script: code (Cyrl) or name (Cyrillic)")
+    g.add_argument("--lang", action="append", default=[], type=_arg(parse_language),
+                   metavar="LANG", help="can set a language: fr, vi, pt-BR, sr_Cyrl, Yoruba")
     g.add_argument("--text", metavar="TEXT", help="has a glyph for every character of TEXT")
     g.add_argument("--char", action="append", default=[], type=_arg(parse_codepoint),
                    metavar="CHAR", help="has this character: U+20AC, 20AC or €")
@@ -163,6 +193,7 @@ def query_from_args(args: argparse.Namespace) -> FaceQuery:
         name=args.name,
         scripts=args.script,
         codepoints=codepoints,
+        languages=args.lang,
         weight=args.weight,
         width=args.width,
         italic=args.italic,
@@ -239,15 +270,21 @@ def cmd_show(store: Store, args: argparse.Namespace) -> int:
         print(f"specimen: no face matches {args.face!r}", file=sys.stderr)
         return 1
     face = indexed.face
+    codepoints = coverage_set(face.coverage)
+    languages = supported_languages(codepoints)
+    checks = [_language_check(all_languages()[lang_id], codepoints) for lang_id in args.lang]
     if args.json:
         data = _face_summary(indexed)
         data.update(
+            languages=[lang.id for lang in languages],
             coverage=[list(r) for r in face.coverage],
             scripts=[asdict(s) for s in face.scripts],
             axes=[asdict(a) for a in face.axes],
             instances=[asdict(i) for i in face.instances],
             features=face.features,
         )
+        if checks:
+            data["language_checks"] = checks
         _print_json(data)
         return 0
 
@@ -282,6 +319,17 @@ def cmd_show(store: Store, args: argparse.Namespace) -> int:
         names = ", ".join(f"{s.script} ({s.count})" for s in partial[:12])
         more = f" and {len(partial) - 12} more" if len(partial) > 12 else ""
         print(f"Partly covered: {names}{more}")
+    if languages:
+        names = ", ".join(lang.name for lang in languages[:10])
+        more = f" and {len(languages) - 10} more" if len(languages) > 10 else ""
+        print(f"\nLanguages: {len(languages)}, most spoken first: {names}{more}")
+    for check in checks:
+        if check["supported"]:
+            print(f"{check['name']}: supported")
+        else:
+            missing = check["missing"]
+            shown = " ".join(missing[:30]) + (" ..." if len(missing) > 30 else "")
+            print(f"{check['name']}: missing {len(missing)} of {check['needed']}: {shown}")
     if face.axes:
         print("\nAxes:")
         width = max(len(a.name) for a in face.axes)
@@ -295,6 +343,74 @@ def cmd_show(store: Store, args: argparse.Namespace) -> int:
         ranges = format_ranges(face.coverage)
         print(f"\nCoverage: {ranges if len(ranges) < 400 else ranges[:400] + ' ...'}")
     return 0
+
+
+def _language_check(lang: Language, codepoints: frozenset[int]) -> dict[str, object]:
+    missing = missing_characters(lang, codepoints)
+    return {
+        "id": lang.id,
+        "name": lang.name,
+        "supported": not missing,
+        "needed": len(lang.codepoints),
+        "missing": [chr(cp) for cp in missing],
+    }
+
+
+def cmd_languages(store: Store, args: argparse.Namespace) -> int:
+    pool: list[Language] = (
+        search_languages(args.search) if args.search else list(all_languages().values())
+    )
+    if args.script:
+        pool = [lang for lang in pool if lang.script == args.script]
+
+    if args.face:
+        indexed = store.find_face(args.face)
+        if indexed is None:
+            print(f"specimen: no face matches {args.face!r}", file=sys.stderr)
+            return 1
+        rows = [(lang, None) for lang in supported_languages(coverage_set(indexed.face.coverage), pool)]
+    else:
+        faces = [coverage_set(ranges) for ranges in store.coverage_by_face().values()]
+        rows = [(lang, sum(1 for cps in faces if lang.codepoints <= cps)) for lang in pool]
+        if not args.all:
+            rows = [(lang, count) for lang, count in rows if count]
+        # Most widely available first, then most spoken.
+        rows.sort(key=lambda row: -row[1])
+    if args.limit is not None:
+        rows = rows[: args.limit]
+
+    if args.json:
+        _print_json([
+            {
+                "id": lang.id,
+                "name": lang.name,
+                "autonym": lang.autonym,
+                "script": lang.script,
+                "population": lang.population,
+                **({} if count is None else {"faces": count}),
+            }
+            for lang, count in rows
+        ])
+        return 0
+    if not rows:
+        print("no language matches", file=sys.stderr)
+        return 1
+    headers = ["ID", "LANGUAGE", "AUTONYM", "SPEAKERS"] + ([] if args.face else ["FACES"])
+    body = [
+        [lang.id, lang.name, lang.autonym, _population_label(lang.population)]
+        + ([] if count is None else [str(count)])
+        for lang, count in rows
+    ]
+    print(table(headers, body))
+    return 0
+
+
+def _population_label(population: int) -> str:
+    if population >= 1_000_000:
+        return f"{population / 1_000_000:.0f}M"
+    if population >= 1_000:
+        return f"{population / 1_000:.0f}k"
+    return str(population) if population else "-"
 
 
 def cmd_page(store: Store, args: argparse.Namespace) -> int:

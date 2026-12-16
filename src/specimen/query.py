@@ -13,11 +13,13 @@ axis.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
 from fontTools.unicodedata import script_code, script_name
 
+from .languages import UnknownLanguage, all_languages, find_language
 from .models import WEIGHT_NAMES, WIDTH_NAMES
 
 # usWidthClass -> the wdth axis value it stands for (OpenType spec, OS/2).
@@ -33,6 +35,7 @@ class FaceQuery:
     name: str | None = None
     scripts: list[str] = field(default_factory=list)
     codepoints: set[int] = field(default_factory=set)
+    languages: list[str] = field(default_factory=list)
     weight: tuple[int, int] | None = None
     width: tuple[int, int] | None = None
     italic: bool | None = None
@@ -73,6 +76,22 @@ def parse_script(text: str) -> str:
     if code is None:
         raise QueryError(f"unknown script {text!r}")
     return code
+
+
+def parse_language(text: str) -> str:
+    """A language id (``fr_Latn``), code (``fr``, ``pt-BR``) or name (``French``)."""
+    try:
+        return find_language(text.strip()).id
+    except UnknownLanguage:
+        raise QueryError(f"unknown language {text!r}") from None
+
+
+def required_codepoints(query: FaceQuery) -> set[int]:
+    """Every character the query needs: explicit ones plus its languages'."""
+    needed = set(query.codepoints)
+    for lang_id in query.languages:
+        needed |= all_languages()[lang_id].codepoints
+    return needed
 
 
 def parse_codepoint(text: str) -> int:
@@ -151,12 +170,18 @@ def where_clause(query: FaceQuery) -> tuple[str, list[object]]:
         )
         params.append(code)
 
-    for cp in sorted(query.codepoints):
+    needed = required_codepoints(query)
+    if needed:
+        # One JSON array parameter rather than a condition per character: a
+        # language like Japanese needs over two thousand.
         parts.append(
-            "EXISTS (SELECT 1 FROM coverage c WHERE c.face_id = faces.id"
-            " AND c.first <= ? AND c.last >= ?)"
+            "NOT EXISTS (SELECT 1 FROM json_each(?) needed WHERE COALESCE(("
+            # Ranges of a face never overlap: only the last one starting at
+            # or before the code point can contain it.
+            "SELECT c.last FROM coverage c WHERE c.face_id = faces.id"
+            " AND c.first <= needed.value ORDER BY c.first DESC LIMIT 1), -1) < needed.value)"
         )
-        params += [cp, cp]
+        params.append(json.dumps(sorted(needed)))
 
     if query.weight:
         low, high = query.weight

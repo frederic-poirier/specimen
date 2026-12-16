@@ -24,6 +24,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "specimen.page" = ["assets/*"]
+"specimen" = ["data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

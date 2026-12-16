@@ -17,7 +17,15 @@ from pathlib import Path
 from .models import Axis, FontFace, FontFile, FontFormat, NamedInstance, ScriptCoverage
 from .query import FaceQuery, where_clause
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# Steps from one schema version to the next; MIGRATIONS[n] upgrades n to n + 1.
+MIGRATIONS = {
+    1: """
+DROP INDEX coverage_face;
+CREATE INDEX coverage_face ON coverage(face_id, first);
+""",
+}
 
 SCHEMA = """
 CREATE TABLE files (
@@ -61,7 +69,9 @@ CREATE TABLE coverage (
     first    INTEGER NOT NULL,
     last     INTEGER NOT NULL
 );
-CREATE INDEX coverage_face ON coverage(face_id);
+-- (face_id, first) lets a lookup jump to the one range that may hold a
+-- code point instead of scanning every range of a large CJK face.
+CREATE INDEX coverage_face ON coverage(face_id, first);
 CREATE INDEX coverage_first ON coverage(first, last);
 
 CREATE TABLE scripts (
@@ -165,13 +175,17 @@ class Store:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         if version == SCHEMA_VERSION:
             return
-        if version != 0:
+        if version > SCHEMA_VERSION:
             raise RuntimeError(
                 f"index at {self.path} has schema version {version}, "
-                f"this specimen expects {SCHEMA_VERSION}"
+                f"this specimen expects {SCHEMA_VERSION} or older"
             )
         with self._db:
-            self._db.executescript(SCHEMA)
+            if version == 0:
+                self._db.executescript(SCHEMA)
+            else:
+                for step in range(version, SCHEMA_VERSION):
+                    self._db.executescript(MIGRATIONS[step])
             self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     # -- files -----------------------------------------------------------
@@ -345,6 +359,13 @@ class Store:
                 "SELECT first, last FROM coverage WHERE face_id = ? ORDER BY first", (face_id,)
             )
         ]
+
+    def coverage_by_face(self) -> dict[int, list[tuple[int, int]]]:
+        """Coverage ranges of every face, in one pass."""
+        result: dict[int, list[tuple[int, int]]] = {}
+        for r in self._db.execute("SELECT face_id, first, last FROM coverage ORDER BY face_id, first"):
+            result.setdefault(r["face_id"], []).append((r["first"], r["last"]))
+        return result
 
     def supported_scripts_by_face(self) -> dict[int, list[str]]:
         """Supported scripts of every face, most characters first."""
