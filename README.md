@@ -70,6 +70,26 @@ font whose `wght` axis runs from 100 to 900, `--width condensed` one whose
 axis. Weights and widths take numbers, names (`light`, `semibold`,
 `condensed`) or ranges (`300-500`, `condensed-normal`).
 
+## Specimen page
+
+`specimen page` writes one HTML file that shows the matching faces, grouped
+by family. It takes the same filters as `search`.
+
+```sh
+specimen page -o fonts.html
+specimen page --variable --title "Variable fonts" -o variable.html
+specimen page --script Arabic --sample "ﷺ"
+```
+
+Each face is embedded as a WOFF2 subset of the characters the page needs
+(its samples, the basic letters of its scripts, digits and punctuation), so
+the file opens anywhere, with no server and no access to the original
+fonts. Every face shows a sample line in each script it supports; text can
+be typed into any sample or into the bar at the top. Variable faces get one
+slider per axis and buttons for their named instances, and families with
+optional OpenType features (small caps, stylistic sets, figure styles...)
+get switches for them.
+
 The index lives at `$SPECIMEN_DB`, or `~/.local/share/specimen/index.db`
 (following `$XDG_DATA_HOME`). Pass `--db PATH` to use another file.
 
@@ -104,6 +124,7 @@ src/specimen/
   store.py      SQLite schema and queries
   indexer.py    plan (compare disk and index) then apply
   display.py    labels and tables for the terminal
+  page/         specimen page: samples, subsetting, HTML rendering
   cli.py        argparse commands
 ```
 
